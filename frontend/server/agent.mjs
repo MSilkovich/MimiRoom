@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {buildSupportPlan,redactContacts,sourceCard,salonFacts,SUPPORT_REVISION,matchBreed} from '../dist/support-core.js';
 const policy=JSON.parse(fs.readFileSync(new URL('../support/policy.json',import.meta.url)));
 export class BudgetGate {
@@ -7,15 +8,19 @@ export class BudgetGate {
  reserve(tokens,now=Date.now()){const day=new Date(now).toISOString().slice(0,10);if(this.state.day!==day)this.state={day,requests:0,tokens:0};this.minute=this.minute.filter(x=>now-x.at<60000);if(this.state.requests>=this.maxDailyRequests||this.state.tokens+tokens>this.maxDailyTokens||this.minute.reduce((a,x)=>a+x.tokens,0)+tokens>this.maxMinuteTokens)return false;this.state.requests++;this.state.tokens+=tokens;const reservation={at:now,tokens};this.minute.push(reservation);if(this.file){fs.mkdirSync(path.dirname(this.file),{recursive:true});fs.writeFileSync(this.file,JSON.stringify(this.state),{mode:0o600})}return reservation}
  settle(reservation,actual){if(!reservation||!Number.isFinite(actual)||actual<0)return;const delta=actual-reservation.tokens;if(this.state.day===new Date(reservation.at).toISOString().slice(0,10))this.state.tokens=Math.max(0,this.state.tokens+delta);reservation.tokens=actual;if(this.file)fs.writeFileSync(this.file,JSON.stringify(this.state),{mode:0o600})}
 }
-export function createAgent({key='',enabled=false,model=policy.model,fetchImpl=fetch,budget=new BudgetGate()}={}){
+export function createAgent({key='',enabled=false,model=policy.model,fetchImpl=fetch,budget=new BudgetGate(),engineBase='',engineTimeoutMs=20000}={}){
  if(!['openai/gpt-oss-20b','openai/gpt-oss-120b'].includes(model))throw Error('Выберите одну из разрешённых моделей Groq.');
- const configured=enabled&&Boolean(key);
- async function reply({message,history=[],profile=null}){
+ const engine=typeof engineBase==='string'?engineBase.replace(/\/+$/,''):'';
+ // Основной путь — ai-engine (синхронная ручка). Прямой Groq остаётся
+ // запасным вариантом и используется, только если AI_ENGINE_URL не задан.
+ const configured=enabled&&(Boolean(engine)||Boolean(key));
+ async function reply({message,history=[],profile=null,session=null,userId=0}){
   if(typeof message!=='string'||!message.trim()||message.length>1600)throw Error('Сообщение должно содержать от 1 до 1600 символов.');
   const cleanHistory=(Array.isArray(history)?history:[]).filter(h=>['user','assistant'].includes(h?.role)&&typeof h.content==='string').slice(-12).map(h=>({role:h.role,content:redactContacts(h.content).slice(0,800)}));
   const plan=buildSupportPlan(redactContacts(message),cleanHistory,profile);
   const result={...plan,sources:plan.sources.map(sourceCard),provider:null,model:null};delete result.context;
   if(!configured||plan.handoff||!['catalog','care','included','greeting','clarify'].includes(plan.intent))return result;
+  if(engine)return replyViaEngine({message,history,profile,session,userId,plan,result});
   const context=plan.context||{profile:plan.profile,questions:plan.questions,intent:plan.intent};
   const system=[
    ...policy.instructions,
@@ -41,7 +46,35 @@ export function createAgent({key='',enabled=false,model=policy.model,fetchImpl=f
   }catch{return {...result,notice:'ИИ временно недоступен. Помогу по карточке породы и памятке ухода.'}}
  }
 
- return {reply,status:()=>({configured,provider:configured?'groq':null,model:configured?model:null,knowledgeDate:salonFacts.catalogDate,mode:configured?'ai':'reference',revision:SUPPORT_REVISION})};
+ async function replyViaEngine({message,history,profile,session,userId,plan,result}){
+  // Идентификатор диалога: фронтенд присылает id ветки, чтобы история в
+  // ai-engine (Redis) не смешивалась между разными посетителями сайта.
+  const channel=String(session||profile?.session||'site');
+  // Авторизованный пользователь сайта -> его внутренний user_id core;
+  // иначе гость (0), для которого core отдаёт гостевую сводку.
+  const numericId=Number(userId);
+  const resolvedUserId=Number.isInteger(numericId)&&numericId>0?numericId:0;
+  const body={
+   user_id:resolvedUserId,
+   provider:'web',
+   channel,
+   external_id:resolvedUserId>0?String(resolvedUserId):channel,
+   text:redactContacts(message).slice(0,1600),
+   message_id:randomUUID(),
+   received_at:new Date().toISOString(),
+   metadata:{source:'frontend-support',history:(Array.isArray(history)?history:[]).slice(-6)}
+  };
+  try{
+   const response=await fetchImpl(`${engine}/api/v0.0.1/chat/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(engineTimeoutMs)});
+   if(!response.ok)return {...result,notice:response.status===429?'ИИ-помощник временно перегружен. Ниже — проверенные сведения из прайса и памятки.':'ИИ-помощник временно недоступен. Ниже — проверенные сведения из прайса и памятки.'};
+   const data=await response.json();
+   const answer=typeof data?.text==='string'?data.text.trim():'';
+   if(!answer)return {...result,notice:'ИИ-помощник не вернул ответ. Ниже — проверенные сведения из прайса и памятки.'};
+   return {...result,mode:'ai',provider:'ai-engine',model:data?.metadata?.model??null,answer};
+  }catch{return {...result,notice:'ИИ-помощник недоступен. Ниже — проверенные сведения из прайса и памятки.'}}
+ }
+
+ return {reply,status:()=>({configured,provider:configured?(engine?'ai-engine':'groq'):null,model:configured&&!engine?model:null,engine:engine||null,knowledgeDate:salonFacts.catalogDate,mode:configured?'ai':'reference',revision:SUPPORT_REVISION})};
 }
 
 function moneyValues(text){return [...String(text).matchAll(/(\d[\d \u00a0]*(?:[.,]\d+)?)\s*(?:₽|руб(?:лей|ля|ль)?)/gi)].map(m=>m[1].replace(/[ \u00a0]/g,'').replace(',','.'))}

@@ -1,13 +1,29 @@
-# Optional overlay: docker compose -f docker-compose.yaml -f docker-compose.frontend.yaml up frontend
 services:
   frontend:
+    container_name: frontend-service
     build:
       context: ../frontend
     ports:
-      - "127.0.0.1:4180:4180"
+      - "4180:4180"
     environment:
-      CORE_API_URL: "http://core:${CORE_PORT:-30010}"
-      AI_ENABLED: "false"
+      # Полный адрес API core, включая версию. В коде префикс не склеивается.
+      CORE_API_URL: "http://core:${CORE_PORT:-30010}/api/v0.0.1"
+      AI_ENABLED: "true"
+      # ИИ-помощник сайта ходит только через ai-engine (sync /chat/message).
+      AI_ENGINE_URL: "http://ai-engine:${AI_ENGINE_PORT:-30020}"
+      AI_ENGINE_TIMEOUT_MS: "20000"
       TELEGRAM_ENABLED: "false"
+      # Ссылка на бота для кнопки «Привязать Telegram» (?start=<code>).
+      TELEGRAM_BOT_LINK: "${TELEGRAM_BOT_LINK:-https://t.me/MiMiRoomBot}"
+    depends_on:
+      core:
+        condition: service_healthy
+    restart: unless-stopped
     networks:
       - network-bridge
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4180/client/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

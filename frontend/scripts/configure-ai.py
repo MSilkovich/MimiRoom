@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Configure the owner's provider key locally; never print or upload it."""
+"""LEGACY: local Groq key helper. Сайт-помощник работает через ai-engine.
+
+Configure the owner's provider key locally; never print or upload it.
+"""
 from pathlib import Path
 import getpass,os,subprocess,sys
 root=Path(__file__).resolve().parent.parent
@@ -9,7 +12,7 @@ print('Не подключайте платёжную карту для бесп
 try:key=getpass.getpass('Вставьте ключ Groq (ввод скрыт): ').strip()
 except (KeyboardInterrupt,EOFError):sys.exit('\nНастройка отменена.')
 if len(key)<20 or any(c.isspace() for c in key):sys.exit('Ключ не сохранён: проверьте значение.')
-file=root/'.env.local';old=file.read_text() if file.exists() else ''
+file=root/'.env';old=file.read_text() if file.exists() else ''
 updates={'GROQ_API_KEY':key,'AI_ENABLED':'true','AI_MODEL':'openai/gpt-oss-20b'}
 lines=[];seen=set()
 for line in old.splitlines():

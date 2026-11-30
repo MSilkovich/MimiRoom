@@ -64,6 +64,16 @@ test('Telegram link creation is authenticated and has no external-id guessing',a
  globalThis.fetch=async(url,options)=>{assert.ok(url.endsWith('/users/link/code?provider=telegram'));assert.equal(options.method,'POST');assert.equal(options.body,undefined);assert.equal(options.headers.Authorization,'Bearer test-token');return response({code:'one-use',expires_in:300,deep_link:'https://t.me/test_bot?start=one-use'});};
  assert.equal((await api.telegramCode()).expires_in,300);
 });
+test('Telegram button builds a ready bot link from TELEGRAM_BOT_LINK when core omits deep_link',async()=>{
+ config.base='';config.token='test-token';
+ globalThis.fetch=async(url)=>{
+  if(String(url).endsWith('/users/link/code?provider=telegram'))return response({code:'abc123',expires_in:300});
+  if(String(url)==='/api/support/status')return response({telegramBotLink:'https://t.me/MiMiRoomBot'});
+  throw Error('unexpected url '+url);
+ };
+ const result=await api.telegramCode();
+ assert.equal(result.deep_link,'https://t.me/MiMiRoomBot?start=abc123');
+});
 test('logout clears browser credentials even if core cannot be reached',async()=>{
  storage.set('mimiroom-token','secret');globalThis.fetch=async()=>{throw Error('offline')};await assert.rejects(api.logout());assert.equal(config.token,'');assert.equal(config.mode,'demo');assert.equal(storage.get('mimiroom-token'),undefined);
 });

@@ -44,6 +44,11 @@ services:
     networks:
       - network-bridge
 
+  frontend:
+    extends:
+      file: docker-compose.frontend.yaml
+      service: frontend
+
 volumes:
   postgres-data:
   redis-data:

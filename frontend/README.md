@@ -12,19 +12,22 @@ npm start
 
 Node.js 22+. Откройте http://127.0.0.1:4180/client/ или http://127.0.0.1:4180/studio/. Сначала доступен деморежим. Нажмите вход в клиентском профиле либо откройте «Настройки» в CRM и войдите под существующим пользователем core. Регистрация создаёт клиента; права сотрудника выдаёт администратор.
 
-Для настоящих данных запустите core с PostgreSQL/Redis по инструкции команды backend. По умолчанию Node-сервер передаёт `/api/v0.0.1/*` на `http://127.0.0.1:30010`. Адрес API в форме можно оставить пустым — запросы пойдут через этот прокси, без настройки CORS.
+Для настоящих данных запустите core с PostgreSQL/Redis по инструкции команды backend. По умолчанию Node-сервер передаёт `/api/v0.0.1/*` на `http://127.0.0.1:30010/api/v0.0.1`. Адрес API в форме можно оставить пустым — запросы пойдут через этот прокси.
 
-При необходимости создайте `frontend/.env.local` на основе `.env.example`:
+Создайте `frontend/.env` на основе `.env.example`:
 
 ```dotenv
-CORE_API_URL=http://127.0.0.1:30010
 SUPPORT_PORT=4180
 SUPPORT_HOST=127.0.0.1
-AI_ENABLED=false
+CORE_API_URL=http://127.0.0.1:30010/api/v0.0.1
+AI_ENABLED=true
+AI_ENGINE_URL=http://127.0.0.1:30020
+AI_ENGINE_TIMEOUT_MS=20000
+TELEGRAM_BOT_LINK=https://t.me/MiMiRoomBot
 TELEGRAM_ENABLED=false
 ```
 
-`CORE_API_URL` — адрес сервера core, без `/api/v0.0.1`. Если браузер подключается к другому origin напрямую, CORS должен разрешить backend. Не добавляйте ключи, токены, `.env.local` и `.data/` в Git. Demo данные сохраняются в localStorage, live токены — в sessionStorage текущей вкладки.
+`CORE_API_URL` — полный адрес API core, включая `/api/v0.0.1`; версия в коде не приклеивается. ИИ-помощник сайта работает через ai-engine (синхронная ручка `POST /api/v0.0.1/chat/message`), а не напрямую в Groq; при недоступности engine отдаётся справочный ответ. `TELEGRAM_BOT_LINK` — ссылка на бота (как в `tg/.env` `BOT_USERNAME`); кнопка «Привязать Telegram» выдаёт готовый `https://t.me/<bot>?start=<code>`, который понимает сервис `tg/`. CORS в core для разработки открыт (все источники). Не добавляйте ключи, токены, `.env` и `.data/` в Git. Demo данные сохраняются в localStorage, live токены — в sessionStorage текущей вкладки.
 
 ## Проверка
 
@@ -41,9 +44,9 @@ npm run test:browser
 
 ```sh
 docker build -t mimiroom-frontend ./frontend
-docker run --rm -p 127.0.0.1:4180:4180 -e CORE_API_URL=http://host.docker.internal:30010 mimiroom-frontend
+docker run --rm -p 127.0.0.1:4180:4180 -e CORE_API_URL=http://host.docker.internal:30010/api/v0.0.1 -e AI_ENGINE_URL=http://host.docker.internal:30020 mimiroom-frontend
 ```
 
-На Linux адрес core укажите явно; `host.docker.internal` может требовать host-gateway. Для существующего compose есть необязательный overlay `docker/docker-compose.frontend.yaml`; используйте его вместе с основным compose из каталога `docker/`.
+На Linux адрес core укажите явно; `host.docker.internal` может требовать host-gateway. В общем compose фронтенд уже добавлен как сервис `frontend` (`docker/docker-compose.yaml` → `docker/docker-compose.frontend.yaml`); запуск из каталога `docker/`: `docker compose up --build frontend` (или весь стек командой `docker compose up --build`).
 
 [Что добавлено](docs/FRONTEND-UPDATE.md) · [Разработчикам](docs/DEVELOPMENT.md) · [Ограничения и следующие шаги](docs/BACKEND-NEXT.md) · [ИИ-поддержка](docs/AI-SUPPORT.md)

@@ -31,7 +31,7 @@ const core=http.createServer(async(req,res)=>{
  res.end(JSON.stringify(result));
 });
 core.listen(0,'127.0.0.1');await once(core,'listening');
-let server;server=http.createServer((req,res)=>createSupportHandler(createAgent(),{port:server.address().port,coreBase:`http://127.0.0.1:${core.address().port}`})(req,res));server.listen(0,'127.0.0.1');await once(server,'listening');
+let server;server=http.createServer((req,res)=>createSupportHandler(createAgent(),{port:server.address().port,coreBase:`http://127.0.0.1:${core.address().port}/api/v0.0.1`})(req,res));server.listen(0,'127.0.0.1');await once(server,'listening');
 const base=`http://127.0.0.1:${server.address().port}`;
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});const errors=[];
 async function pageFor(role,portal='studio',width=1440){const context=await browser.newContext({viewport:{width,height:1000}});await context.addInitScript(role=>{sessionStorage.setItem('mimiroom-token',role);sessionStorage.setItem('mimiroom-user','11');sessionStorage.setItem('mimiroom-mode','live');},role);const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/'+portal+'/');await page.waitForFunction(()=>!document.querySelector('.loading'));return page;}

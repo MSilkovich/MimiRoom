@@ -1,6 +1,7 @@
 import logging
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from config.project_config import settings_app
 from src.apps.core.routes import get_apps_router, get_staff_router
@@ -98,7 +99,21 @@ Access-токен передаётся в заголовке `Authorization: Bea
     application.add_middleware(ErrorMiddleware)
     # добавляется последним = внешний слой
     application.add_middleware(AuthMiddleware)
-    # TODO: ErrorMiddleware
+
+    # CORS — самый внешний слой, чтобы preflight (OPTIONS) не упирался в auth.
+    # Для разработки по умолчанию открыты все источники (CORS_ALLOW_ORIGINS="*").
+    cors_origins = [
+        origin.strip()
+        for origin in settings_app.CORS_ALLOW_ORIGINS.split(",")
+        if origin.strip()
+    ] or ["*"]
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     register_exception_handlers(app=application)
 

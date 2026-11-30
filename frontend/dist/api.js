@@ -30,6 +30,21 @@ function apiBase(value) {
   if(base){const u=new URL(base);if(u.username||u.password||u.search||u.hash)throw new ApiError('Адрес API не должен содержать пароль, параметры или фрагмент.',0);}
   return base;
 }
+// Готовая deep-link на бота: базовый адрес бота берём у Node-сервера
+// (TELEGRAM_BOT_LINK), а одноразовый код подставляем в ?start=<code>.
+async function telegramDeepLink(code) {
+  try {
+    const response=await fetch('/api/support/status',{signal:AbortSignal.timeout(2500)});
+    if(!response.ok)return '';
+    const data=await response.json();
+    const base=String(data?.telegramBotLink||'').trim();
+    if(!base)return '';
+    const url=new URL(base);
+    if(!['https:','http:'].includes(url.protocol))return '';
+    url.searchParams.set('start',String(code));
+    return url.href;
+  } catch { return ''; }
+}
 function clearSession() {
   config.token='';config.mode='demo';
   for(const key of ['mimiroom-token','mimiroom-refresh','mimiroom-user','mimiroom-mode'])sessionStorage.removeItem(key);
@@ -138,6 +153,6 @@ export const api={
   async summary(id){if(config.mode==='live')return request(`users/${id}/summary`);return {user:db.users.find(u=>u.user_id===id),pets:db.pets.filter(p=>p.owner_id===id)};},
   async setRole(id,role){if(!['admin','manager','groomer','client'].includes(role))throw new ApiError('Неизвестная роль.',0);if(config.mode==='live')return request(`users/${id}/role`,{method:'PUT',body:{role}});return api.save('users',{role},id);},
   async slotInterval(value){if(config.mode==='demo'){if(value!==undefined)db.slotInterval=value;return {interval_minutes:db.slotInterval||30};}return request('slots/interval',value===undefined?{}:{method:'POST',body:{interval_minutes:value}});},
-  async telegramCode(){if(config.mode!=='live')throw new ApiError('Привязка Telegram доступна после входа в настоящий аккаунт.',0);return request('users/link/code?provider=telegram',{method:'POST'});},
+  async telegramCode(){if(config.mode!=='live')throw new ApiError('Привязка Telegram доступна после входа в настоящий аккаунт.',0);const result=await request('users/link/code?provider=telegram',{method:'POST'});if(result?.deep_link)return result;const deep_link=await telegramDeepLink(result?.code);return deep_link?{...result,deep_link}:result;},
   reset(){db=structuredClone(seed);persist();}
 };
