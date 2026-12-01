@@ -9,3 +9,5 @@ storages:[{item_id:1,title:'Шампунь для чувствительной �
 'measure-units':[{measure_unit_id:1,title:'мл'},{measure_unit_id:2,title:'шт'}],'pet-types':[{pet_type_id:1,title:'Собака'},{pet_type_id:2,title:'Кошка'}]
 };
 export const ids={users:'user_id',pets:'pet_id',services:'service_id',book:'book_id',masters:'user_id','work-schedules':'work_schedule_id',storages:'item_id',breeds:'breed_id','measure-units':'measure_unit_id','pet-types':'pet_type_id'};
+// Публичный каталог для гостевого режима. Без аккаунтов, питомцев и записей.
+export const publicCatalog={services:seed.services,breeds:seed.breeds,'pet-types':seed['pet-types']};

@@ -9,3 +9,10 @@ docker*.yml
 # IDE
 .idea
 .vscode
+
+*.benchmarks
+*.pytest_cache
+*__pycache__
+
+CONVENTIONS.md
+README.md

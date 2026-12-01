@@ -1,15 +1,10 @@
-import {seed,ids} from './data.js';
+import {publicCatalog,ids} from './data.js';
 
-const KEY='mimiroom-crm-demo-v1';
-let db;
-try { db=JSON.parse(localStorage.getItem(KEY))||structuredClone(seed); }
-catch { db=structuredClone(seed); }
-for (const booking of db.book||[]) {
-  if (booking.status==='done') booking.status='completed';
-  if (booking.status==='active') booking.status='confirmed';
-}
-db['work-schedules']??=(db.users||[]).filter(u=>['groomer','master'].includes(u.role)).flatMap((u,i)=>Array.from({length:5},(_,weekday)=>({work_schedule_id:i*5+weekday+1,master_id:u.user_id,weekday,start_time:'10:00:00',end_time:'19:00:00',is_day_off:false})));
-const persist=()=>localStorage.setItem(KEY,JSON.stringify(db));
+// Гостевой режим (config.mode !== 'live') — только публичный каталог:
+// услуги и породы. Фейковых аккаунтов/питомцев/записей нет. Любые
+// изменения возможны только после авторизации.
+const AUTH_REQUIRED='Войдите в аккаунт, чтобы продолжить.';
+const guestCatalog={services:publicCatalog.services,breeds:publicCatalog.breeds,'pet-types':publicCatalog['pet-types']||[]};
 export const config={base:localStorage.getItem('mimiroom-api')||'',token:sessionStorage.getItem('mimiroom-token')||'',mode:sessionStorage.getItem('mimiroom-mode')||'demo'};
 export class ApiError extends Error {
   constructor(message,status,detail=null) { super(message);this.name='ApiError';this.status=status;this.detail=detail; }
@@ -114,10 +109,8 @@ function writeBody(resource,data,id) {
   return result;
 }
 async function list(resource,filters={}) {
-  if(config.mode==='demo') {
-    let data=resource==='masters'?db.users.filter(u=>['groomer','master','employee'].includes(u.role)):db[resource==='bookings'?'book':resource]||[];
-    data=data.filter(item=>Object.entries(filters).every(([k,v])=>v===undefined||v===null||v===''||(k==='date_from'?item.date>=v:k==='date_to'?item.date<=v:String(item[k])===String(v))));
-    return structuredClone(data);
+  if(config.mode!=='live') {
+    return structuredClone(guestCatalog[resource]||[]);
   }
   const remote=apiResources[resource]||resource,field=remote==='bookings'?'booking_id':apiFields[resource]||apiFields[remote]||(remote.endsWith('/history')?'booking_id':undefined),all=[],seen=new Set();
   for(let offset=0;offset<10000;offset+=100) {
@@ -132,27 +125,24 @@ async function list(resource,filters={}) {
 export const api={
   list,
   async get(resource,id){
-    if(config.mode==='demo')return structuredClone((resource==='masters'?db.users:db[resource]||[]).find(x=>x[apiFields[resource]]===id));
+    if(config.mode!=='live')return undefined;
     const item=await request((apiResources[resource]||resource)+'/'+encodeURIComponent(id));return ['book','bookings'].includes(resource)?normalizeBooking(item):item;
   },
   async login(base,username,password){const nextBase=apiBase(base);const tokens=await request('auth/token',{method:'POST',body:{username,password,grant_type:'password'},base:nextBase,auth:false},false);setTokens(tokens);config.base=nextBase;config.mode='live';localStorage.setItem('mimiroom-api',nextBase);sessionStorage.setItem('mimiroom-mode','live');return tokens;},
   async register(base,data){const nextBase=apiBase(base);const payload=Object.fromEntries(['login','password','name','surname','patronymic'].filter(k=>data[k]!==undefined&&data[k]!=='').map(k=>[k,data[k]]));const tokens=await request('auth/register',{method:'POST',body:payload,base:nextBase,auth:false},false);setTokens(tokens);config.base=nextBase;config.mode='live';localStorage.setItem('mimiroom-api',nextBase);sessionStorage.setItem('mimiroom-mode','live');return tokens;},
   async logout(){try{if(config.mode==='live')await request('auth/logout',{method:'POST',body:{refresh_token:sessionStorage.getItem('mimiroom-refresh')}})}finally{clearSession()}},
   async save(resource,data,id){
-    if(config.mode==='live'){const item=await request((apiResources[resource]||resource)+(id?'/'+encodeURIComponent(id):''),{method:id?'PUT':'POST',body:writeBody(resource,data,id)});return ['book','bookings'].includes(resource)?normalizeBooking(item):item;}
-    const name=resource==='masters'?'users':resource==='bookings'?'book':resource,field=resource==='masters'?'user_id':apiFields[resource];
-    db[name]??=[];
-    if(id){const at=db[name].findIndex(x=>x[field]===id);if(at<0)throw new ApiError('Запись не найдена.',404);db[name][at]={...db[name][at],...data};persist();return structuredClone(db[name][at]);}
-    const item={...data,...(resource==='masters'?{role:'groomer'}:{}),[field]:Math.max(0,...db[name].map(x=>x[field]||0))+1};db[name].push(item);persist();return structuredClone(item);
+    if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);
+    const item=await request((apiResources[resource]||resource)+(id?'/'+encodeURIComponent(id):''),{method:id?'PUT':'POST',body:writeBody(resource,data,id)});return ['book','bookings'].includes(resource)?normalizeBooking(item):item;
   },
-  async remove(resource,id){if(config.mode==='live')return request((apiResources[resource]||resource)+'/'+id,{method:'DELETE'});const name=resource==='masters'?'users':resource;db[name]=(db[name]||[]).filter(x=>x[apiFields[resource]]!==id);persist();},
-  async cancelBooking(id){if(config.mode==='demo')return api.save('book',{status:'cancelled'},id);return normalizeBooking(await request(`bookings/${id}/cancel`,{method:'POST'}));},
-  async completeBooking(id){if(config.mode==='demo')return api.save('book',{status:'completed'},id);return normalizeBooking(await request(`bookings/${id}/complete`,{method:'POST'}));},
-  async availableSlots(data){const slots=await request('slots/available',{method:'POST',body:Object.fromEntries(['service_id','master_id','date_from','date_to','pet_id'].filter(k=>data[k]!==undefined&&data[k]!==null&&data[k]!=='').map(k=>[k,data[k]]))});if(!Array.isArray(slots))throw new ApiError('Не удалось прочитать свободные окошки.',0);return slots.filter(s=>s.available!==false&&s.master_id&&s.start_time&&s.end_time).map(s=>({...s,...salonDateParts(s.start_time)}));},
-  async petHistory(id){if(config.mode==='demo')return (await api.list('book')).filter(b=>b.pet_id===id);return (await list(`pets/${id}/history`)).map(normalizeBooking);},
-  async summary(id){if(config.mode==='live')return request(`users/${id}/summary`);return {user:db.users.find(u=>u.user_id===id),pets:db.pets.filter(p=>p.owner_id===id)};},
-  async setRole(id,role){if(!['admin','manager','groomer','client'].includes(role))throw new ApiError('Неизвестная роль.',0);if(config.mode==='live')return request(`users/${id}/role`,{method:'PUT',body:{role}});return api.save('users',{role},id);},
-  async slotInterval(value){if(config.mode==='demo'){if(value!==undefined)db.slotInterval=value;return {interval_minutes:db.slotInterval||30};}return request('slots/interval',value===undefined?{}:{method:'POST',body:{interval_minutes:value}});},
+  async remove(resource,id){if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);return request((apiResources[resource]||resource)+'/'+id,{method:'DELETE'});},
+  async cancelBooking(id){if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);return normalizeBooking(await request(`bookings/${id}/cancel`,{method:'POST'}));},
+  async completeBooking(id){if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);return normalizeBooking(await request(`bookings/${id}/complete`,{method:'POST'}));},
+  async availableSlots(data){if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);const slots=await request('slots/available',{method:'POST',body:Object.fromEntries(['service_id','master_id','date_from','date_to','pet_id'].filter(k=>data[k]!==undefined&&data[k]!==null&&data[k]!=='').map(k=>[k,data[k]]))});if(!Array.isArray(slots))throw new ApiError('Не удалось прочитать свободные окошки.',0);return slots.filter(s=>s.available!==false&&s.master_id&&s.start_time&&s.end_time).map(s=>({...s,...salonDateParts(s.start_time)}));},
+  async petHistory(id){if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);return (await list(`pets/${id}/history`)).map(normalizeBooking);},
+  async summary(id){if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);return request(`users/${id}/summary`);},
+  async setRole(id,role){if(!['admin','manager','groomer','client'].includes(role))throw new ApiError('Неизвестная роль.',0);if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);return request(`users/${id}/role`,{method:'PUT',body:{role}});},
+  async slotInterval(value){if(config.mode!=='live')throw new ApiError(AUTH_REQUIRED,401);return request('slots/interval',value===undefined?{}:{method:'POST',body:{interval_minutes:value}});},
   async telegramCode(){if(config.mode!=='live')throw new ApiError('Привязка Telegram доступна после входа в настоящий аккаунт.',0);const result=await request('users/link/code?provider=telegram',{method:'POST'});if(result?.deep_link)return result;const deep_link=await telegramDeepLink(result?.code);return deep_link?{...result,deep_link}:result;},
-  reset(){db=structuredClone(seed);persist();}
+  reset(){}
 };
